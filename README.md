@@ -79,6 +79,39 @@ verbose: true
 
 All the details are documented in [CONFIG](CONFIG.md)
 
+### Custom templates
+
+Copy the bundled Jinja templates into a directory you can edit. Running
+`init-templates` again fills in missing files and keeps your changes.
+
+```bash
+lumpy-log init-templates my-templates
+# Edit my-templates/journal-entry.md, then create an entry
+lumpy-log journal --templates-dir my-templates --title "Design notes"
+```
+
+For example, a journal template containing `# {{ title }}` will start that
+entry with the heading “Design notes”. Save templates as UTF-8.
+
+You can also start with an empty directory and add only the files you want
+to customize. Each missing file falls back to the bundled version.
+
+| Template | Used for |
+| --- | --- |
+| `commit_entry.md` | Commit heading and metadata |
+| `modified_files.md` | Each file in a change log |
+| `journal-entry.md` | A new journal entry |
+| `test_results.md` | A test report |
+| `obsidian_index.md` | The Obsidian index, including automatic rebuilds |
+
+Pass `--templates-dir DIR` to `changes`, `journal`, `test`, or `rebuild` each
+time you want to use your templates. Relative paths start in the current
+working directory. Only select templates you trust. Lumpy Log does not
+automatically load templates from the repository being processed.
+
+Use `lumpy-log rebuild --templates-dir my-templates` to refresh the index
+without rewriting existing entries.
+
 ### Command-line Options
 
 #### Common Options

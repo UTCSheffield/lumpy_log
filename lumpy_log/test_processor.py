@@ -6,20 +6,19 @@ import os
 from datetime import datetime
 from pathlib import Path
 from . import OUTPUT_TESTRESULTS_DIR
-from jinja2 import Environment, FileSystemLoader
 from .tap_parser import parse_test_output
-from .utils import _clean_markdown, _get_templates_dir, _format_markdown, _rebuild_index
+from .utils import _clean_markdown, _template_environment, _format_markdown, _rebuild_index
 from .config import print_active_config, get_output_format, get_config_value, get_raw_output
 
 class TestProcessor:
     """Process test output and generate markdown files"""
     
-    def __init__(self, output_folder: str = "devlog"):
+    def __init__(self, output_folder: str = "devlog", jinja_env=None):
         self.output_folder = Path(output_folder or "devlog")
         self.tests_dir = self.output_folder / OUTPUT_TESTRESULTS_DIR
         
         # Set up Jinja2 environment
-        self.jinja_env = Environment(loader=FileSystemLoader(_get_templates_dir()))
+        self.jinja_env = jinja_env or _template_environment()
     
     def setup_directories(self):
         """Create necessary directory structure"""
@@ -124,11 +123,12 @@ class TestProcessor:
             output_formats=output_formats,
             limit=limit,
             repo_path=".",
+            jinja_env=self.jinja_env,
         )
         
         return filepath
     
-def main(args: dict) -> int:
+def main(args: dict, jinja_env=None) -> int:
     """
     Main entry point for test processing
     
@@ -148,7 +148,7 @@ def main(args: dict) -> int:
     # Determine output formats from config and CLI
     output_formats = get_output_format(args, repo_path)
     
-    processor = TestProcessor(output_folder)
+    processor = TestProcessor(output_folder, jinja_env=jinja_env)
     processor.setup_directories()
     
     try:

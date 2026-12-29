@@ -3,16 +3,30 @@ import argparse
 import sys
 from pathlib import Path
 from datetime import datetime
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import TemplateError, TemplateSyntaxError
 
 from .core import main as core_main
 from .test_processor import main as test_main
 from .config import get_output_format, print_active_config, get_config_value
-from .utils import _rebuild_index, _get_templates_dir, _format_markdown
+from .utils import _rebuild_index, _get_templates_dir, _template_environment, _format_markdown
 from . import OUTPUT_JOURNAL_DIR, OUTPUT_CHANGELOGS_DIR, OUTPUT_TESTRESULTS_DIR
 
 
-def rebuild_main(args):
+def _copy_default_templates(directory: Path):
+    """Populate a template directory without overwriting user edits."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for source in sorted(Path(_get_templates_dir()).glob("*.md")):
+        target = directory / source.name
+        try:
+            with target.open("xb") as output:
+                output.write(source.read_bytes())
+        except FileExistsError:
+            print(f"Keeping existing {target}")
+        else:
+            print(f"Created {target}")
+
+
+def rebuild_main(args, jinja_env=None):
     """Rebuild index from existing commits and test results"""
     try:
         # Use config system for defaults
@@ -54,7 +68,8 @@ def rebuild_main(args):
             output_formats=output_formats,
             current_branch=current_branch,
             limit=get_config_value('limit', args, '.', None),
-            repo_path=repo_path
+            repo_path=repo_path,
+            jinja_env=jinja_env,
         )
         
         if not verbose:
@@ -80,7 +95,7 @@ def rebuild_main(args):
         return 1
 
 
-def entry_main(args):
+def entry_main(args, jinja_env=None):
     """Create a new dated entry from the entry template and rebuild index"""
     repo_path = '.'
     verbose = get_config_value('verbose', args, repo_path, False)
@@ -100,7 +115,7 @@ def entry_main(args):
         print(f"Entry already exists: {filepath}", file=sys.stderr)
         return 1
 
-    env = Environment(loader=FileSystemLoader(_get_templates_dir()))
+    env = jinja_env or _template_environment()
     template = env.get_template('journal-entry.md')
     rendered = template.render({
         'title': title,
@@ -121,6 +136,7 @@ def entry_main(args):
         current_branch=None,
         limit=get_config_value('limit', args, repo_path, None),
         repo_path=repo_path,
+        jinja_env=env,
     )
 
     if not verbose:
@@ -319,6 +335,17 @@ Note: Requires pytest-tap plugin (pip install pytest-tap)
         help="Output format(s) (overrides .lumpyconfig.yml)"
     )
     
+    for command in (changes_parser, test_parser, rebuild_parser, journal_entry_parser):
+        command.add_argument(
+            "--templates-dir", type=Path, metavar="DIR",
+            help="Use templates from a trusted directory, falling back to built-in templates"
+        )
+
+    init_parser = subparsers.add_parser(
+        "init-templates", help="Copy built-in templates without replacing existing files"
+    )
+    init_parser.add_argument("directory", type=Path, help="Destination for editable templates")
+
     # Parse args, but handle backwards compatibility
     # If first arg looks like an option (starts with -) but is NOT --help/-h, assume 'changes' command
     if len(sys.argv) > 1 and sys.argv[1].startswith('-') and sys.argv[1] not in ['--help', '-h']:
@@ -336,15 +363,37 @@ Note: Requires pytest-tap plugin (pip install pytest-tap)
         # Continue as if 'changes' was specified
         # (fall through to the handler below)
     
-    # Route to appropriate handler
-    if args.command == 'test':
-        sys.exit(test_main(vars(args)))
-    elif args.command == 'rebuild':
-        sys.exit(rebuild_main(vars(args)))
-    elif args.command == 'journal':
-        sys.exit(entry_main(vars(args)))
-    else:
-        sys.exit(core_main(vars(args)))
+    if args.command == "init-templates":
+        try:
+            _copy_default_templates(args.directory)
+        except OSError as exc:
+            parser.error(str(exc))
+        sys.exit(0)
+
+    options = vars(args)
+    templates_dir = options.pop("templates_dir")
+    if templates_dir is not None and not templates_dir.is_dir():
+        parser.error(f"--templates-dir is not a directory: {templates_dir}")
+
+    handlers = {
+        "changes": core_main,
+        "test": test_main,
+        "rebuild": rebuild_main,
+        "journal": entry_main,
+    }
+    env = _template_environment(templates_dir)
+    try:
+        # Catch a broken index template before writing the entries it would list.
+        if templates_dir is not None and not options.get("dryrun"):
+            if "obsidian" in get_output_format(options, options.get("repo", ".")):
+                env.get_template("obsidian_index.md")
+        sys.exit(handlers[args.command](options, jinja_env=env))
+    except TemplateSyntaxError as exc:
+        parser.error(f"{exc.name}:{exc.lineno}: {exc.message}")
+    except TemplateError as exc:
+        parser.error(f"Template error: {exc}")
+    except UnicodeDecodeError as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

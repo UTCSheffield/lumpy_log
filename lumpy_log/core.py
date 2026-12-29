@@ -1,7 +1,6 @@
 #!/usr/bin/python3
 
 import yaml
-from jinja2 import Environment, FileSystemLoader
 from genericpath import exists
 from re import split, sub
 import sys, os
@@ -10,17 +9,11 @@ from pydriller import Repository
 from .changelump import ChangeLump
 from .languages import Languages
 from .test_processor import TestProcessor
-from .utils import _get_templates_dir, _format_markdown, _rebuild_index
+from .utils import _template_environment, _format_markdown, _rebuild_index
 from .config import get_output_format, get_config_value, print_active_config
 from . import OUTPUT_CHANGELOGS_DIR
 
 languages = Languages(os.path.join(os.path.dirname(os.path.abspath(__file__)), "languages.yml"))
-
-jinja_env = Environment(loader=FileSystemLoader(_get_templates_dir()))
-tCommit = jinja_env.get_template("commit_entry.md")
-tModifiedFiles = jinja_env.get_template("modified_files.md")
-tObsidianIndex = jinja_env.get_template("obsidian_index.md")
-
 
 change_verbs_past = {
     "ADD" : "Added",
@@ -54,11 +47,14 @@ def _load_lumpy_ignore(repo_path: str):
     return pathspec.PathSpec.from_lines("gitwildmatch", patterns)
 
 
-def main(args):
+def main(args, jinja_env=None):
     # Show active configuration if verbose
     repo_path = args.get('repo', '.')
     verbose = get_config_value('verbose', args, repo_path, False)
     outputfolder = get_config_value('outputfolder', args, repo_path, 'devlog')
+    jinja_env = jinja_env or _template_environment()
+    commit_template = jinja_env.get_template("commit_entry.md")
+    files_template = jinja_env.get_template("modified_files.md")
 
     # Show active configuration if verbose
     if verbose:
@@ -136,7 +132,7 @@ def main(args):
                     "author_date":commit.author_date,
                     "modifications":[],
                 }
-                newcommit["markdown"] = tCommit.render(newcommit)
+                newcommit["markdown"] = commit_template.render(newcommit)
                         
                 if hasattr(commit, "modified_files"):
                     for m in commit.modified_files:
@@ -208,7 +204,7 @@ def main(args):
                                     
                                     #newmod["code"].append(m.source_code)
 
-                            newcommit["markdown"] += "\n\n" + tModifiedFiles.render(newmod)
+                            newcommit["markdown"] += "\n\n" + files_template.render(newmod)
                             
                         newcommit["modifications"].append(newmod)
                 
@@ -234,6 +230,7 @@ def main(args):
                         current_branch=current_branch,
                         limit=get_config_value("limit", args, repo_path, None),
                         repo_path=repo_path,
+                        jinja_env=jinja_env,
         )
 
 
