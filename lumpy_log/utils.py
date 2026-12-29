@@ -11,6 +11,7 @@ from lumpy_log.config import get_hcti_credentials
 # Export for external use
 __all__ = [
     "_get_templates_dir",
+    "_template_environment",
     "_clean_markdown",
     "_format_markdown",
     "_collect_items",
@@ -24,6 +25,15 @@ __all__ = [
 def _get_templates_dir():
     package_dir = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(package_dir, "templates")
+
+
+def _template_environment(templates_dir=None):
+    """Look up each template in the requested directory, then in the package."""
+    paths = [_get_templates_dir()]
+    if templates_dir is not None:
+        paths.insert(0, str(templates_dir))
+    return Environment(loader=FileSystemLoader(paths))
+
 
 def _clean_markdown(md: str) -> str:
     cleaned_lines = [line.rstrip() for line in md.splitlines()]
@@ -83,7 +93,8 @@ def _collect_items(output_folder: str, changelog_order: bool = False, limit: int
     
     return items, change_log_files, test_result_files, journal_files, total_before_limit
 
-def _generate_obsidian_index(output_folder: str, items: list, verbose: bool = False, current_branch: str = None) -> dict:
+def _generate_obsidian_index(output_folder: str, items: list, verbose: bool = False,
+                             current_branch: str = None, jinja_env=None) -> dict:
     """Generate Obsidian index from items.
     
     Args:
@@ -91,6 +102,7 @@ def _generate_obsidian_index(output_folder: str, items: list, verbose: bool = Fa
         items: List of items with path, name, type, and filename
         verbose: Print progress messages
         current_branch: Current git branch name
+        jinja_env: Template environment shared with the calling command
     
     Returns:
         Dict with "obsidian" key pointing to index path
@@ -100,8 +112,8 @@ def _generate_obsidian_index(output_folder: str, items: list, verbose: bool = Fa
     test_count = sum(1 for item in items if item["type"] == ITEM_TYPE_TEST)
     entry_count = sum(1 for item in items if item["type"] == ITEM_TYPE_ENTRY)
     
-    # Set up Jinja2 for templates
-    jinja_env = Environment(loader=FileSystemLoader(_get_templates_dir()))
+    if jinja_env is None:
+        jinja_env = _template_environment()
     
     index_path = output_path / "index.md"
     template = jinja_env.get_template("obsidian_index.md")
@@ -237,6 +249,7 @@ def _rebuild_index(
     current_branch: str = None,
     limit: int = None,
     repo_path: str = ".",
+    jinja_env=None,
 ):
     """Rebuild the unified index with commits and tests interleaved by time.
 
@@ -248,6 +261,7 @@ def _rebuild_index(
         current_branch: Current git branch name
         limit: If specified, limit to N most recent entries
         repo_path: Repository path for loading HCTI credentials from config
+        jinja_env: Template environment for the Obsidian index
     """
     if output_formats is None:
         output_formats = ["obsidian"]
@@ -265,7 +279,9 @@ def _rebuild_index(
     
     # Generate obsidian index
     if "obsidian" in output_formats:
-        results.update(_generate_obsidian_index(output_folder, items, verbose, current_branch))
+        results.update(_generate_obsidian_index(
+            output_folder, items, verbose, current_branch, jinja_env=jinja_env
+        ))
     
     # Generate devlog and/or docx
     if "devlog" in output_formats or "docx" in output_formats:
